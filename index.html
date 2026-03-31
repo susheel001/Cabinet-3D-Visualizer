@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cabinet 3D Visualizer</title>
+
+  <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header id="header">
+    <div class="brand">
+      <div class="brand-icon">
+        <svg width="22" height="22" viewBox="0 0 22 22" fill="none">
+          <rect x="1" y="1" width="20" height="20" rx="3" stroke="#1a56db" stroke-width="1.5"/>
+          <rect x="4" y="4" width="6" height="14" rx="1" fill="#1a56db" opacity="0.25"/>
+          <rect x="12" y="4" width="6" height="6" rx="1" fill="#1a56db" opacity="0.5"/>
+          <rect x="12" y="12" width="6" height="6" rx="1" fill="#1a56db"/>
+        </svg>
+      </div>
+      <span class="brand-name">Cabinet<em>Viz</em></span>
+    </div>
+
+    <nav class="toolbar">
+      <label class="btn btn-primary" for="csv-input" id="upload-label">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+          <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12"/>
+        </svg>
+        Upload CSV
+      </label>
+      <input type="file" id="csv-input" accept=".csv" hidden />
+      <span id="file-badge" class="file-badge hidden">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+        <span id="file-name">-</span>
+      </span>
+
+      <div class="toolbar-sep"></div>
+
+      <button class="btn btn-ghost" id="btn-planks" title="Show / Hide Planks">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/></svg>
+        Planks
+      </button>
+      <button class="btn btn-ghost" id="btn-wire" title="Wireframe Mode">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/></svg>
+        Wireframe
+      </button>
+      <button class="btn btn-ghost" id="btn-labels" title="Toggle Labels">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 01-2.83 0L2 12V2h10l8.59 8.59a2 2 0 010 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
+        Labels
+      </button>
+      <button class="btn btn-ghost" id="btn-explode" title="Explode View">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="4.22" y1="4.22" x2="7.05" y2="7.05"/><line x1="16.95" y1="16.95" x2="19.78" y2="19.78"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/><line x1="4.22" y1="19.78" x2="7.05" y2="16.95"/><line x1="16.95" y1="7.05" x2="19.78" y2="4.22"/></svg>
+        Explode
+      </button>
+
+      <div class="toolbar-sep"></div>
+
+      <button class="btn btn-ghost" id="btn-reset">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-4.95"/></svg>
+        Reset View
+      </button>
+    </nav>
+
+    <div class="header-status">
+      <div class="status-indicator" id="status-dot"></div>
+      <span id="status-text">Ready - Upload a CSV to begin</span>
+    </div>
+  </header>
+
+  <main id="main">
+    <aside id="sidebar">
+      <section class="panel-section">
+        <h3 class="section-label">Overview</h3>
+        <div class="stats-grid">
+          <div class="stat-card">
+            <div class="stat-val" id="stat-planks">-</div>
+            <div class="stat-key">Total Planks</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-val" id="stat-mats">-</div>
+            <div class="stat-key">Materials</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-val" id="stat-skipped">-</div>
+            <div class="stat-key">Skipped</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-val" id="stat-levels">-</div>
+            <div class="stat-key">Levels</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <h3 class="section-label">Hierarchy</h3>
+        <div class="hierarchy-row" id="hier-wall">
+          <div class="hier-dot" style="background:#94a3b8"></div>
+          <div class="hier-info">
+            <div class="hier-label">Level 0 - Wall</div>
+            <div class="hier-sub" id="wall-info">Not loaded</div>
+          </div>
+        </div>
+        <div class="hier-line"></div>
+        <div class="hierarchy-row" id="hier-cabinet">
+          <div class="hier-dot" style="background:#3b82f6"></div>
+          <div class="hier-info">
+            <div class="hier-label">Level 1 - Cabinet</div>
+            <div class="hier-sub" id="cabinet-info">Not loaded</div>
+          </div>
+        </div>
+        <div class="hier-line"></div>
+        <div class="hierarchy-row" id="hier-planks">
+          <div class="hier-dot" style="background:#10b981"></div>
+          <div class="hier-info">
+            <div class="hier-label">Level 2 - Planks</div>
+            <div class="hier-sub" id="planks-info">Not loaded</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <h3 class="section-label">Validation</h3>
+        <div class="validation-summary">
+          <div class="validation-pill">
+            <span>Skipped</span>
+            <strong id="validation-skipped">0</strong>
+          </div>
+          <div class="validation-pill">
+            <span>Out of Bounds</span>
+            <strong id="validation-outside">0</strong>
+          </div>
+          <div class="validation-pill">
+            <span>Negative Pos</span>
+            <strong id="validation-negative">0</strong>
+          </div>
+        </div>
+        <div id="validation-list">
+          <p class="empty-note">Upload a CSV to see validation results.</p>
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <h3 class="section-label">Materials</h3>
+        <div id="mat-list">
+          <p class="empty-note">Upload a CSV to see material breakdown.</p>
+        </div>
+      </section>
+
+      <section class="panel-section panel-section--grow">
+        <h3 class="section-label">Plank List</h3>
+        <div id="plank-list">
+          <p class="empty-note">No planks loaded yet.</p>
+        </div>
+      </section>
+
+      <section class="panel-section panel-log">
+        <h3 class="section-label">Console</h3>
+        <div id="log-area">
+          <span class="log-ok">System ready. Waiting for CSV upload.</span>
+        </div>
+      </section>
+    </aside>
+
+    <div id="canvas-wrap">
+      <canvas id="three-canvas"></canvas>
+
+      <div id="empty-state">
+        <div class="empty-icon">
+          <svg width="64" height="64" viewBox="0 0 64 64" fill="none">
+            <rect x="4" y="12" width="56" height="40" rx="4" stroke="#cbd5e1" stroke-width="2"/>
+            <rect x="12" y="20" width="16" height="24" rx="2" fill="#e2e8f0"/>
+            <rect x="32" y="20" width="20" height="10" rx="2" fill="#bfdbfe"/>
+            <rect x="32" y="34" width="20" height="10" rx="2" fill="#bfdbfe"/>
+            <path d="M32 4l6 6H26l6-6z" fill="#94a3b8"/>
+          </svg>
+        </div>
+        <h2>No Scene Loaded</h2>
+        <p>Upload a CSV file with Wall -> Cabinet -> Plank structure<br/>to generate your interactive 3D visualization.</p>
+        <label class="btn btn-primary btn-lg" for="csv-input">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
+          Choose CSV File
+        </label>
+        <div class="csv-hint">
+          Expected columns: <code>Entity Name, Level, Material, LenX, LenY, LenZ, X, Y, Z, plank_id</code><br/>
+          Lowercase and underscore variants are also accepted.
+        </div>
+      </div>
+
+      <div id="tooltip">
+        <div id="tip-title">-</div>
+        <div id="tip-body"></div>
+      </div>
+
+      <div id="axis-legend">
+        <div class="axis-row"><span class="axis-x">■</span> X - Width <small>(LenX)</small></div>
+        <div class="axis-row"><span class="axis-y">■</span> Y - Height <small>(LenZ)</small></div>
+        <div class="axis-row"><span class="axis-z">■</span> Z - Depth <small>(LenY)</small></div>
+        <div class="axis-note">Position mapping: X -> X, Z -> Y, Y -> Z</div>
+      </div>
+
+      <div id="cam-hint">Drag to orbit - Scroll to zoom - Right-drag to pan</div>
+    </div>
+  </main>
+
+  <script src="script.js"></script>
+</body>
+</html>
