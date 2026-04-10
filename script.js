@@ -1,34 +1,5 @@
-/* ═══════════════════════════════════════════════════════════════════════════
-   CABINET VIZ — script.js
-   Pipeline: parseCSV → buildHierarchy → renderScene → interactivity
-
-   COORDINATE SYSTEM EXPLANATION
-   ─────────────────────────────
-   CSV uses a furniture/engineering convention:
-     LenX = width,  LenY = depth,  LenZ = height
-     PosX = X,      PosY = depth-offset,  PosZ = height-offset
-
-   Three.js uses a Y-up graphics convention:
-     width = X axis,  height = Y axis (up),  depth = Z axis
-
-   Mapping (applied in buildHierarchy):
-     CSV LenX → Three.js width  (X) — unchanged
-     CSV LenY → Three.js depth  (Z) — swap!
-     CSV LenZ → Three.js height (Y) — swap!
-     CSV PosX → Three.js X      — unchanged
-     CSV PosY → Three.js Z      — swap! (depth offset)
-     CSV PosZ → Three.js Y      — swap! (height offset)
-
-   HIERARCHY
-   ─────────
-   Level 0 = Wall    → root reference frame, placed at world origin
-   Level 1 = Cabinet → positioned relative to Wall origin using its PosX/Y/Z
-   Level 2 = Planks  → positioned relative to Cabinet origin using their PosX/Y/Z
-═══════════════════════════════════════════════════════════════════════════ */
-
 'use strict';
 
-// ─── ORBIT CONTROLS (inline, r128 compatible) ────────────────────────────────
 (function () {
   THREE.OrbitControls = function (object, domElement) {
     this.object = object;
@@ -144,7 +115,6 @@
     domElement.addEventListener('wheel', onWheel, { passive: false });
     domElement.addEventListener('contextmenu', e => e.preventDefault());
 
-    // Touch
     var _tState = STATE.NONE, _tStart = new THREE.Vector2(), _tPinch = 0;
     domElement.addEventListener('touchstart', function (e) {
       e.preventDefault();
@@ -165,7 +135,6 @@
       }
     }, { passive: false });
 
-    // init from camera position
     var _i = new THREE.Vector3().copy(object.position).sub(this.target);
     _i.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(object.up, new THREE.Vector3(0, 1, 0)));
     spherical.setFromVector3(_i);
@@ -177,13 +146,11 @@
   };
 })();
 
-// ═══════════════════════════════════════════════════════════════════════════
-// APP STATE
-// ═══════════════════════════════════════════════════════════════════════════
+// ─── APP STATE ───────────────────────────────────────────────────────────────
 const App = {
   scene: null, camera: null, renderer: null, controls: null,
-  plankMeshes: [],   // [{ mesh, data }]
-  labelEls: [],      // [{ el, mesh }]
+  plankMeshes: [],
+  labelEls: [],
   selectedMesh: null,
   showPlanks: true,
   wireframe: false,
@@ -193,8 +160,6 @@ const App = {
   explodeCenter: null,
   validation: null,
   sceneReady: false,
-
-  // Material → hex color map
   matColors: {},
   matColorIdx: 0,
   PALETTE: [
@@ -211,9 +176,7 @@ function getMatColor(mat) {
   return App.matColors[mat];
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// LOGGING
-// ═══════════════════════════════════════════════════════════════════════════
+// ─── LOGGING ─────────────────────────────────────────────────────────────────
 function log(msg, type = 'ok') {
   const area = document.getElementById('log-area');
   const span = document.createElement('span');
@@ -252,6 +215,9 @@ function summarizeValidationEntries(entries) {
   return entries.length > 3 ? `${preview} +${entries.length - 3} more` : preview;
 }
 
+// ── STEP 1: PARSING ───────────────────────────────────────────────────────────
+
+// Splits one CSV line respecting quoted values — prevents "name, with comma" from breaking
 function splitCSVRow(line) {
   const cells = [];
   let current = '';
@@ -284,28 +250,18 @@ function splitCSVRow(line) {
   return cells;
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// STEP 1 — parseCSV(text)
-// Converts raw CSV → array of clean row objects with numeric dimensions.
-//
-// Handles:
-//   • BOM character at start of file
-//   • Extra spaces around values
-//   • Units like "1362mm" → 1362
-//   • Missing / empty cells → NaN (handled later)
-// ═══════════════════════════════════════════════════════════════════════════
 function parseCSV(text) {
   const lines = text.trim().split(/\r?\n/);
   if (lines.length < 2) { log('CSV file has no data rows.', 'err'); return []; }
 
-  // Normalize headers: lowercase, trim, remove BOM, replace spaces with underscores
+  // Strip BOM character Excel silently adds — without this first header breaks
   const headers = splitCSVRow(lines[0].replace(/^\uFEFF/, ''))
-    .map(h => h.trim().toLowerCase().replace(/\s+/g, '_'));
+    .map(h => h.trim().toLowerCase().replace(/\s+/g, '_')); // normalize headers to lowercase_underscore
   const hasLevelColumn = headers.includes('level') || headers.includes('entity_level');
 
   log(`Headers found: [${headers.join(', ')}]`);
 
-  // Helper: strip non-numeric chars and parse float
+  // Strip unit suffixes like "1362mm" → 1362 so parseFloat works correctly
   function toNum(str) {
     if (!str && str !== 0) return NaN;
     const cleaned = String(str).replace(/[^0-9.\-]/g, '');
@@ -317,15 +273,14 @@ function parseCSV(text) {
     const line = lines[i].trim();
     if (!line) continue;
 
-    // Split CSV line with quote awareness so values containing commas stay intact
     const cells = splitCSVRow(line);
     const row = {};
     headers.forEach((h, idx) => { row[h] = cells[idx] !== undefined ? cells[idx] : ''; });
 
-    // Attach parsed numerics with clear names
-    row._lenx  = toNum(row.lenx);    // CSV width  → Three.js X
-    row._leny  = toNum(row.leny);    // CSV depth  → Three.js Z
-    row._lenz  = toNum(row.lenz);    // CSV height → Three.js Y
+    // Parse all dimension and position columns into clean numbers
+    row._lenx  = toNum(row.lenx);
+    row._leny  = toNum(row.leny);
+    row._lenz  = toNum(row.lenz);
     row._posx  = toNum(row.posx  || row.x);
     row._posy  = toNum(row.posy  || row.y);
     row._posz  = toNum(row.posz  || row.z);
@@ -333,7 +288,7 @@ function parseCSV(text) {
     row._level = levelValue === undefined || levelValue === null || String(levelValue).trim() === ''
       ? NaN
       : parseInt(levelValue, 10);
-    row._row   = i + 1;
+    row._row   = i + 1; // store CSV row number so we can trace any plank back to its source
 
     rows.push(row);
   }
@@ -343,21 +298,13 @@ function parseCSV(text) {
   return rows;
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// STEP 2 — buildHierarchy(rows)
-// Groups rows into Wall / Cabinet / Planks based on 'level' column.
-// Applies coordinate remapping here (CSV → Three.js).
-//
-// WHY REMAP HERE:
-//   Keep the rest of the code (renderScene, createBox) in pure Three.js space.
-//   This single function is the "translation boundary".
-// ═══════════════════════════════════════════════════════════════════════════
+// ── STEP 2: HIERARCHY ─────────────────────────────────────────────────────────
+
 function buildHierarchy(rows) {
   const h = { wall: null, cabinet: null, planks: [], skipped: 0 };
   const headers = (rows && rows._meta && rows._meta.headers) || [];
   const hasLevelColumn = !!(rows && rows._meta && rows._meta.hasLevelColumn);
 
-  // Determine entity name field (try common column names in order)
   const nameField = ['entity_name', 'name', 'part_name', 'description', 'item']
     .find(f => rows[0] && f in rows[0]) || headers[0] || 'entity_name';
 
@@ -373,9 +320,7 @@ function buildHierarchy(rows) {
     const rawName = row[nameField] || row.entity_name || `Row_${row._row}`;
     const level   = row._level;
 
-    // ── VALIDATE DIMENSIONS ──────────────────────────────────────────────
-    // Skip anything with zero / negative / NaN dimensions to avoid
-    // invisible or inverted geometry in Three.js
+    // Skip rows with zero, negative, or missing dimensions — prevents broken geometry in Three.js
     const dimsOK = [row._lenx, row._leny, row._lenz].every(v => !isNaN(v) && v > 0);
     if (!dimsOK) {
       log(`⚠ Skipped "${rawName}" (row ${row._row}) — invalid dims [${row._lenx}, ${row._leny}, ${row._lenz}]`, 'warn');
@@ -383,25 +328,24 @@ function buildHierarchy(rows) {
       return;
     }
 
+    // Skip rows whose level is not 0, 1, or 2 — we only handle wall/cabinet/plank
     if (![0, 1, 2].includes(level)) {
       log(`⚠ Skipped "${rawName}" (row ${row._row}) — invalid level "${row._level}"`, 'warn');
       h.skipped++;
       return;
     }
 
-    // ── COORDINATE REMAPPING ─────────────────────────────────────────────
-    // CSV: LenX=width, LenY=depth, LenZ=height
-    // Three.js: width=X, height=Y(up), depth=Z
-    // → swap LenY↔LenZ and PosY↔PosZ
+    // COORDINATE REMAPPING — CSV uses Z-up (LenZ=height), Three.js uses Y-up (Y=height)
+    // LenZ → height (Y), LenY → depth (Z), PosZ → py (Y), PosY → pz (Z)
     const obj = {
       name:     rawName,
       level,
-      width:    row._lenx,          // LenX → Three.js X width
-      height:   row._lenz,          // LenZ → Three.js Y height (UP)
-      depth:    row._leny,          // LenY → Three.js Z depth
-      px:       isNaN(row._posx) ? 0 : row._posx,   // PosX → Three.js X
-      py:       isNaN(row._posz) ? 0 : row._posz,   // PosZ → Three.js Y (height offset)
-      pz:       isNaN(row._posy) ? 0 : row._posy,   // PosY → Three.js Z (depth offset)
+      width:    row._lenx,                              // LenX → Three.js X (no change)
+      height:   row._lenz,                              // LenZ → Three.js Y (swapped — Z-up to Y-up)
+      depth:    row._leny,                              // LenY → Three.js Z (swapped — depth axis)
+      px:       isNaN(row._posx) ? 0 : row._posx,      // PosX → Three.js X (no change)
+      py:       isNaN(row._posz) ? 0 : row._posz,      // PosZ → Three.js Y (swapped — height offset)
+      pz:       isNaN(row._posy) ? 0 : row._posy,      // PosY → Three.js Z (swapped — depth offset)
       material: row.material || row.mat || row.material_name || 'Default',
       plank_id: row.plank_id || row.id || row.part_id || String(row._row),
       csvRow:   row._row,
@@ -415,6 +359,7 @@ function buildHierarchy(rows) {
     };
 
     if (level === 0) {
+      // Only one wall allowed — first wins, duplicates skipped to prevent origin shift
       if (h.wall) {
         log(`Extra wall skipped: "${rawName}" (row ${row._row})`, 'warn');
         h.skipped++;
@@ -425,6 +370,7 @@ function buildHierarchy(rows) {
     }
 
     if (level === 1) {
+      // Only one cabinet allowed — first wins, duplicates skipped
       if (h.cabinet) {
         log(`Extra cabinet skipped: "${rawName}" (row ${row._row})`, 'warn');
         h.skipped++;
@@ -441,38 +387,31 @@ function buildHierarchy(rows) {
   return h;
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// THREE.JS INIT
-// ═══════════════════════════════════════════════════════════════════════════
+// ─── THREE.JS INIT ────────────────────────────────────────────────────────────
 function initThree() {
   const canvas = document.getElementById('three-canvas');
   const wrap   = document.getElementById('canvas-wrap');
 
-  // Scene
   App.scene = new THREE.Scene();
   App.scene.background = new THREE.Color(0xf7f9fc);
   App.scene.fog = new THREE.FogExp2(0xf7f9fc, 0.00025);
 
-  // Camera
   App.camera = new THREE.PerspectiveCamera(42, wrap.clientWidth / wrap.clientHeight, 1, 200000);
   App.camera.position.set(2500, 1800, 2800);
   App.camera.up.set(0, 1, 0);
 
-  // Renderer
   App.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
   App.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   App.renderer.setSize(wrap.clientWidth, wrap.clientHeight);
   App.renderer.shadowMap.enabled = true;
   App.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-  // OrbitControls
   App.controls = new THREE.OrbitControls(App.camera, canvas);
   App.controls.enableDamping = true;
   App.controls.dampingFactor = 0.07;
   App.controls.minDistance = 50;
   App.controls.maxDistance = 80000;
 
-  // Lights
   App.scene.add(new THREE.AmbientLight(0xffffff, 0.55));
 
   const sun = new THREE.DirectionalLight(0xffffff, 0.9);
@@ -489,18 +428,15 @@ function initThree() {
   fill.position.set(-3000, 1000, -2000);
   App.scene.add(fill);
 
-  // Grid — subtle, light gray
   const grid = new THREE.GridHelper(20000, 80, 0xdde3ec, 0xeef1f5);
   grid.position.y = -1;
   grid.userData._persistentHelper = true;
   App.scene.add(grid);
 
-  // Axes (X=red, Y=green, Z=blue)
   const axes = new THREE.AxesHelper(600);
   axes.userData._persistentHelper = true;
   App.scene.add(axes);
 
-  // Render loop
   (function animate() {
     requestAnimationFrame(animate);
     App.controls.update();
@@ -508,7 +444,6 @@ function initThree() {
     updateLabels();
   })();
 
-  // Resize
   window.addEventListener('resize', () => {
     App.camera.aspect = wrap.clientWidth / wrap.clientHeight;
     App.camera.updateProjectionMatrix();
@@ -516,17 +451,8 @@ function initThree() {
   });
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// STEP 3 — createBox({ width, height, depth, x, y, z, color, opacity, name, meta })
-//
-// Reusable factory for every 3D object in the scene.
-//
-// POSITIONING NOTE:
-//   Three.js BoxGeometry is centered at origin.
-//   To align the *bottom-left-front* corner at (x, y, z), we shift:
-//     mesh.position = (x + width/2, y + height/2, z + depth/2)
-//   This matches how furniture dimensions are usually specified.
-// ═══════════════════════════════════════════════════════════════════════════
+// ── STEP 3: CREATE BOX ────────────────────────────────────────────────────────
+
 function createBox({ width, height, depth, x, y, z, color, opacity = 1, name = '', meta = {} }) {
   const geo = new THREE.BoxGeometry(width, height, depth);
   const mat = new THREE.MeshPhongMaterial({
@@ -539,15 +465,14 @@ function createBox({ width, height, depth, x, y, z, color, opacity = 1, name = '
 
   const mesh = new THREE.Mesh(geo, mat);
 
-  // Shift so bottom-left-front corner is at (x, y, z)
+  // Shift by half-size so the bottom-left-front CORNER lands at (x,y,z) — not the center
   mesh.position.set(x + width / 2, y + height / 2, z + depth / 2);
   mesh.castShadow    = true;
   mesh.receiveShadow = true;
 
-  // Store metadata for raycasting / UI
+  // Store CSV metadata on the mesh so tooltip and sidebar can read it on hover/click
   mesh.userData = { name, ...meta, _renderedObject: true };
 
-  // Wireframe edges overlay
   const edges  = new THREE.EdgesGeometry(geo);
   const wfMat  = new THREE.LineBasicMaterial({ color: 0x475569, transparent: true, opacity: 0.12 });
   const wfMesh = new THREE.LineSegments(edges, wfMat);
@@ -558,10 +483,8 @@ function createBox({ width, height, depth, x, y, z, color, opacity = 1, name = '
   return mesh;
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// STEP 4 — renderScene(hierarchy)
-// Builds the full 3D scene. Clears previous objects first.
-// ═══════════════════════════════════════════════════════════════════════════
+// ── STEP 4: RENDER SCENE ──────────────────────────────────────────────────────
+
 function renderScene(hierarchy) {
   clearScene();
   const { wall, cabinet, planks } = hierarchy;
@@ -575,9 +498,7 @@ function renderScene(hierarchy) {
     notes: [],
   };
 
-  // ── WALL (Level 0) ─────────────────────────────────────────────────────
-  // The wall is the root reference. We render it as a thin backing slab.
-  // It defines (0,0,0) of the world. Cabinet and planks are offset FROM here.
+  // Wall (Level 0) sets the world origin — all other positions are relative to this
   let wallOX = 0, wallOY = 0, wallOZ = 0;
 
   if (wall) {
@@ -592,25 +513,20 @@ function renderScene(hierarchy) {
       meta: { type: 'wall', level: 0 },
     });
 
-    // Update sidebar hierarchy info
     document.getElementById('wall-info').textContent =
       `${wall.name} | ${wall.width}×${wall.height}×${wall.depth} mm`;
   }
 
-  // ── CABINET (Level 1) ──────────────────────────────────────────────────
-  // Position = wall_origin + cabinet's own PosX/Y/Z from CSV.
-  // Rendered as a semi-transparent volume so planks inside are visible.
+  // Cabinet (Level 1) world position = wall origin + cabinet's own CSV offset
   let cabOX = 0, cabOY = 0, cabOZ = 0;
 
   if (cabinet) {
     log(`Cabinet: "${cabinet.name}" | ${cabinet.width}×${cabinet.height}×${cabinet.depth} mm @ CSV(${cabinet.rawRow._posx}, ${cabinet.rawRow._posy}, ${cabinet.rawRow._posz})`);
 
-    // Cabinet world origin = wall_origin + cabinet offset
-    cabOX = wallOX + cabinet.px;
-    cabOY = wallOY + cabinet.py;
-    cabOZ = wallOZ + cabinet.pz;
+    cabOX = wallOX + cabinet.px; // cabinet world X = wall origin + cabinet offset
+    cabOY = wallOY + cabinet.py; // cabinet world Y = wall origin + cabinet offset
+    cabOZ = wallOZ + cabinet.pz; // cabinet world Z = wall origin + cabinet offset
 
-    // Transparent body
     createBox({
       width: cabinet.width, height: cabinet.height, depth: cabinet.depth,
       x: cabOX, y: cabOY, z: cabOZ,
@@ -619,7 +535,6 @@ function renderScene(hierarchy) {
       meta: { type: 'cabinet', level: 1 },
     });
 
-    // Solid outline (EdgesGeometry at cabinet scale)
     const cabGeo   = new THREE.BoxGeometry(cabinet.width, cabinet.height, cabinet.depth);
     const cabEdges = new THREE.EdgesGeometry(cabGeo);
     const cabLine  = new THREE.LineSegments(cabEdges,
@@ -632,16 +547,7 @@ function renderScene(hierarchy) {
       `${cabinet.name} | ${cabinet.width}×${cabinet.height}×${cabinet.depth} mm`;
   }
 
-  // ── PLANKS (Level 2) ───────────────────────────────────────────────────
-  // Each plank is positioned relative to the CABINET'S world origin.
-  //
-  // World position formula:
-  //   Three.js X = cabOX + plank.px   (plank's PosX offset)
-  //   Three.js Y = cabOY + plank.py   (plank's PosZ remapped to Y)
-  //   Three.js Z = cabOZ + plank.pz   (plank's PosY remapped to Z)
-  //
-  // This ensures planks sit correctly within the cabinet's volume.
-
+  // Planks (Level 2) world position = cabinet origin + each plank's own CSV offset
   if (!cabinet && planks.length) {
     validation.notes.push({
       kind: 'info',
@@ -650,6 +556,7 @@ function renderScene(hierarchy) {
     });
   }
 
+  // If no cabinet exists, fall back to wall as the parent origin
   const plankParentOX = cabinet ? cabOX : wallOX;
   const plankParentOY = cabinet ? cabOY : wallOY;
   const plankParentOZ = cabinet ? cabOZ : wallOZ;
@@ -661,11 +568,15 @@ function renderScene(hierarchy) {
     const color    = getMatColor(plank.material);
     const colorInt = parseInt(color.replace('#', ''), 16);
 
-    // World position: nearest available parent origin + plank offset
+    // Final world position: parent origin + this plank's own offset
     const wx = plankParentOX + plank.px;
     const wy = plankParentOY + plank.py;
     const wz = plankParentOZ + plank.pz;
+
+    // Flag planks with negative CSV positions — valid but worth surfacing to the user
     const hasNegativeCsvPosition = plank.hasNegativeCsvPosition;
+
+    // Flag planks that extend outside the cabinet envelope — likely a data error
     const outsideCabinet = !!cabinet && (
       wx < cabOX ||
       wy < cabOY ||
@@ -679,21 +590,14 @@ function renderScene(hierarchy) {
     plank.outsideCabinet = outsideCabinet;
 
     if (hasNegativeCsvPosition) {
-      validation.negativePositions.push({
-        name: plank.name,
-        row: plank.csvRow,
-      });
+      validation.negativePositions.push({ name: plank.name, row: plank.csvRow });
     }
 
     if (outsideCabinet) {
-      validation.outsideCabinet.push({
-        name: plank.name,
-        row: plank.csvRow,
-      });
+      validation.outsideCabinet.push({ name: plank.name, row: plank.csvRow });
       log(`Plank outside cabinet bounds: "${plank.name}" (row ${plank.csvRow})`, 'warn');
     }
 
-    // Console mapping log (critical for demo explanation)
     console.log(
       `Plank ID ${plank.plank_id} | "${plank.name}" | Row ${plank.rawRow._row}\n` +
       `  CSV → PosX:${plank.rawRow._posx} PosY:${plank.rawRow._posy} PosZ:${plank.rawRow._posz}\n` +
@@ -726,15 +630,10 @@ function renderScene(hierarchy) {
     });
 
     App.plankMeshes.push({ mesh, data: plank });
-
-    // Material count
     matCounts[plank.material] = (matCounts[plank.material] || 0) + 1;
-
-    // Label
     addLabel(mesh, plank.name || `P${plank.plank_id}`, color);
   });
 
-  // ── UPDATE SIDEBAR ────────────────────────────────────────────────────
   document.getElementById('planks-info').textContent =
     `${planks.length} planks across ${Object.keys(matCounts).length} materials`;
 
@@ -750,7 +649,6 @@ function renderScene(hierarchy) {
   else if (wall) focusCamera(wall, wallOX, wallOY, wallOZ - wall.depth);
   else focusCameraToPlanks();
 
-  // Status bar
   const hasValidationWarnings = validation.skipped > 0 || validation.outsideCabinet.length > 0;
   document.getElementById('status-dot').className = `status-indicator ${hasValidationWarnings ? 'warn' : 'live'}`;
   document.getElementById('status-text').textContent = `${planks.length} planks rendered`;
@@ -760,27 +658,21 @@ function renderScene(hierarchy) {
   log(`✓ Scene built: ${planks.length} planks, ${Object.keys(matCounts).length} materials.`);
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// CLEAR SCENE — remove previously rendered objects, keep grid/axes/lights
-// ═══════════════════════════════════════════════════════════════════════════
+// ─── CLEAR SCENE ─────────────────────────────────────────────────────────────
 function clearScene() {
   const remove = [];
   App.scene.traverse(obj => {
     if (obj.userData && obj.userData._renderedObject) remove.push(obj);
   });
-  // Deduplicate and remove
   [...new Set(remove)].forEach(o => {
     if (o.parent) o.parent.remove(o);
     disposeObject3D(o);
   });
 
-  // Remove HTML labels
   App.labelEls.forEach(({ el }) => el.remove());
   App.labelEls = [];
   App.plankMeshes = [];
   App.selectedMesh = null;
-
-  // Reset material map
   App.matColors = {};
   App.matColorIdx = 0;
   App.explodeCenter = null;
@@ -798,9 +690,7 @@ function disposeObject3D(obj) {
   });
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// LABELS — HTML overlays anchored to mesh world positions
-// ═══════════════════════════════════════════════════════════════════════════
+// ─── LABELS ───────────────────────────────────────────────────────────────────
 function addLabel(mesh, text, color) {
   const el = document.createElement('div');
   el.className = 'scene-label';
@@ -826,9 +716,7 @@ function updateLabels() {
   });
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// RAYCASTING — hover tooltip + click selection
-// ═══════════════════════════════════════════════════════════════════════════
+// ─── RAYCASTING ───────────────────────────────────────────────────────────────
 const _ray   = new THREE.Raycaster();
 const _mouse = new THREE.Vector2();
 
@@ -844,12 +732,6 @@ document.getElementById('three-canvas').addEventListener('mousemove', e => {
 
   if (hits.length) {
     const ud = hits[0].object.userData;
-    document.getElementById('tip-title').textContent = ud.name || '—';
-    document.getElementById('tip-body').innerHTML =
-      `ID: <strong>${ud.plank_id}</strong><br/>` +
-      `Material: ${ud.material}<br/>` +
-      `Dimensions: ${ud.dims}<br/>` +
-      `World pos: ${ud.pos_world}`;
     const tipFlags = [];
     if (ud.outsideCabinet) tipFlags.push('outside cabinet');
     if (ud.negativeCsvPosition) tipFlags.push('negative CSV position');
@@ -858,7 +740,7 @@ document.getElementById('three-canvas').addEventListener('mousemove', e => {
       `Row: <strong>${escapeHTML(ud.csvRow || '-')}</strong><br/>` +
       `ID: <strong>${escapeHTML(ud.plank_id || '-')}</strong><br/>` +
       `Material: ${escapeHTML(ud.material || '-')}<br/>` +
-      `CSV pos: ${escapeHTML(ud.csvPos || '-') }<br/>` +
+      `CSV pos: ${escapeHTML(ud.csvPos || '-')}<br/>` +
       `World pos: ${escapeHTML(ud.pos_world || '-')}<br/>` +
       `Dimensions: ${escapeHTML(ud.dims || '-')}<br/>` +
       `Status: ${escapeHTML(tipFlags.join(', ') || 'OK')}`;
@@ -884,7 +766,6 @@ document.getElementById('three-canvas').addEventListener('click', e => {
   _ray.setFromCamera(_mouse, App.camera);
   const hits = _ray.intersectObjects(App.plankMeshes.map(p => p.mesh), false);
 
-  // Deselect
   if (App.selectedMesh) { App.selectedMesh.material.emissive.setHex(0x000000); App.selectedMesh = null; }
 
   if (hits.length) {
@@ -900,9 +781,7 @@ document.getElementById('three-canvas').addEventListener('click', e => {
   }
 });
 
-// ═══════════════════════════════════════════════════════════════════════════
-// CAMERA
-// ═══════════════════════════════════════════════════════════════════════════
+// ─── CAMERA ───────────────────────────────────────────────────────────────────
 function focusCamera(obj, ox, oy, oz) {
   if (!obj) return;
   const cx = ox + obj.width  / 2;
@@ -962,10 +841,7 @@ function resetCamera() {
   App.controls.update();
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// EXPLODE VIEW
-// Spreads planks outward from the cabinet center for inspection.
-// ═══════════════════════════════════════════════════════════════════════════
+// ─── EXPLODE VIEW ─────────────────────────────────────────────────────────────
 function applyExplodeState() {
   App.plankMeshes.forEach(({ mesh }) => {
     const ud = mesh.userData;
@@ -1013,17 +889,15 @@ function toggleExplode() {
   applyExplodeState();
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// UI — STATS, MATERIAL LIST, PLANK LIST
-// ═══════════════════════════════════════════════════════════════════════════
+// ─── SIDEBAR UI ───────────────────────────────────────────────────────────────
 function updateValidationPanel(validation) {
-  const skippedEl = document.getElementById('validation-skipped');
-  const outsideEl = document.getElementById('validation-outside');
+  const skippedEl  = document.getElementById('validation-skipped');
+  const outsideEl  = document.getElementById('validation-outside');
   const negativeEl = document.getElementById('validation-negative');
-  const listEl = document.getElementById('validation-list');
+  const listEl     = document.getElementById('validation-list');
 
-  skippedEl.textContent = String(validation?.skipped || 0);
-  outsideEl.textContent = String(validation?.outsideCabinet?.length || 0);
+  skippedEl.textContent  = String(validation?.skipped || 0);
+  outsideEl.textContent  = String(validation?.outsideCabinet?.length || 0);
   negativeEl.textContent = String(validation?.negativePositions?.length || 0);
 
   if (!validation) {
@@ -1078,11 +952,10 @@ function updateValidationPanel(validation) {
 }
 
 function updateStats(plankCount, matCounts, skipped) {
-  document.getElementById('stat-planks').textContent   = plankCount;
-  document.getElementById('stat-mats').textContent     = Object.keys(matCounts).length;
-  document.getElementById('stat-skipped').textContent  = skipped;
-  document.getElementById('stat-levels').textContent   = '0 -> 1 -> 2';
-  document.getElementById('stat-levels').textContent   = '0→1→2';
+  document.getElementById('stat-planks').textContent  = plankCount;
+  document.getElementById('stat-mats').textContent    = Object.keys(matCounts).length;
+  document.getElementById('stat-skipped').textContent = skipped;
+  document.getElementById('stat-levels').textContent  = '0→1→2';
 }
 
 function buildMatList(matCounts) {
@@ -1111,12 +984,6 @@ function buildPlankList(planks) {
     const flags = [];
     if (p.outsideCabinet) flags.push('<span class="plank-flag plank-flag--warn">outside cabinet</span>');
     if (p.hasNegativeCsvPosition) flags.push('<span class="plank-flag plank-flag--info">negative position</span>');
-    item.innerHTML = `
-      <div class="plank-name">
-        <div class="plank-color-dot" style="background:${color}"></div>
-        ${p.name}
-      </div>
-      <div class="plank-meta">ID ${p.plank_id} &nbsp;·&nbsp; ${p.width}×${p.height}×${p.depth} mm &nbsp;·&nbsp; ${p.material}</div>`;
 
     item.innerHTML = `
       <div class="plank-name">
@@ -1143,9 +1010,7 @@ function buildPlankList(planks) {
   });
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// TOOLBAR BUTTONS
-// ═══════════════════════════════════════════════════════════════════════════
+// ─── TOOLBAR BUTTONS ─────────────────────────────────────────────────────────
 document.getElementById('btn-planks').addEventListener('click', function () {
   App.showPlanks = !App.showPlanks;
   App.plankMeshes.forEach(({ mesh }) => { mesh.visible = App.showPlanks; });
@@ -1172,12 +1037,9 @@ document.getElementById('btn-labels').addEventListener('click', function () {
 });
 
 document.getElementById('btn-explode').addEventListener('click', toggleExplode);
-
 document.getElementById('btn-reset').addEventListener('click', resetCamera);
 
-// ═══════════════════════════════════════════════════════════════════════════
-// CSV UPLOAD
-// ═══════════════════════════════════════════════════════════════════════════
+// ─── CSV UPLOAD ───────────────────────────────────────────────────────────────
 document.getElementById('csv-input').addEventListener('change', function (e) {
   const file = e.target.files[0];
   if (!file) return;
@@ -1185,19 +1047,16 @@ document.getElementById('csv-input').addEventListener('change', function (e) {
   document.getElementById('file-name').textContent = file.name;
   document.getElementById('file-badge').classList.remove('hidden');
   document.getElementById('status-dot').className = 'status-indicator';
-  document.getElementById('status-text').textContent = 'Parsing CSV...';
   document.getElementById('status-text').textContent = 'Parsing CSV…';
   document.getElementById('log-area').innerHTML = '';
-  document.getElementById('status-text').textContent = 'Parsing CSV...';
 
   log(`Loading: ${file.name} (${(file.size / 1024).toFixed(1)} KB)`);
 
-  // Shimmer loading state
   document.querySelectorAll('.stat-card').forEach(c => c.classList.add('loading'));
 
   const reader = new FileReader();
   reader.onload = ev => {
-    setTimeout(() => {  // small delay lets the UI update first
+    setTimeout(() => {
       try {
         const rows = parseCSV(ev.target.result);
         if (!rows.length) {
@@ -1214,19 +1073,15 @@ document.getElementById('csv-input').addEventListener('change', function (e) {
         updateValidationPanel(null);
         log(`Fatal: ${err.message}`, 'err');
         document.getElementById('status-dot').className = 'status-indicator error';
-        document.getElementById('status-text').textContent = 'Error - check console';
         document.getElementById('status-text').textContent = 'Error — check console';
         console.error(err);
-        document.getElementById('status-text').textContent = 'Error - check console';
       }
     }, 80);
   };
   reader.readAsText(file);
 });
 
-// ═══════════════════════════════════════════════════════════════════════════
-// DEMO DATA — loaded automatically so the app isn't blank on first open
-// ═══════════════════════════════════════════════════════════════════════════
+// ─── DEMO DATA ────────────────────────────────────────────────────────────────
 const DEMO_CSV = `entity_name,level,plank_id,lenx,leny,lenz,posx,posy,posz,material
 Wall_A,0,0,3000mm,250mm,2400mm,0,0,0,Plaster
 Shoerack,1,1,1000mm,270mm,700mm,0,0,0,MDF
@@ -1247,8 +1102,6 @@ function loadDemo() {
   renderScene(hier);
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// BOOT
-// ═══════════════════════════════════════════════════════════════════════════
+// ─── BOOT ─────────────────────────────────────────────────────────────────────
 initThree();
 loadDemo();
